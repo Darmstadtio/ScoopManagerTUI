@@ -4,7 +4,7 @@
 
 Il progetto è pensato per chi utilizza Scoop su Windows e preferisce un'interfaccia guidata ai comandi digitati manualmente.
 
-![Scoop Manager TUI - schermata principale](docs/img_home.jpg)
+![Scoop Manager TUI - schermata principale](docs/img_home.webp)
 
 ## Funzionalità
 
@@ -16,8 +16,9 @@ Il progetto è pensato per chi utilizza Scoop su Windows e preferisce un'interfa
 - Scheda di dettaglio di un'applicazione, con informazioni su versione, bucket, shim, persist e vecchie versioni.
 
 ### Aggiornamenti
-- Controllo degli aggiornamenti disponibili.
-- Aggiornamento di Scoop e dei bucket.
+- Controllo degli aggiornamenti disponibili, con risultati organizzati in tabella.
+- Aggiornamento combinato di Scoop e dei bucket; Scoop non espone un comando CLI pubblico per aggiornarli separatamente.
+- Aggiornamento combinato del core di Scoop e sincronizzazione dei bucket (il comando ufficiale li aggiorna insieme).
 - Aggiornamento di tutte le applicazioni oppure selezione manuale dei pacchetti.
 - Gestione degli aggiornamenti sospesi tramite `hold` e `unhold`.
 
@@ -105,7 +106,9 @@ Segnalazioni, idee e contributi sono benvenuti. Prima di proporre modifiche, ver
 
 ## Licenza
 
+```text
 MIT
+```
 
 ---
 
