@@ -1,12 +1,12 @@
 ﻿#requires -Version 5.1
 <#
-    SCOOP MANAGER 3.5
+    SCOOP MANAGER 3.6.1
     Interfaccia TUI per Scoop - PowerShell puro
     Compatibile con Windows PowerShell 5.1 e PowerShell 7+
 #>
 
 $ErrorActionPreference = 'Continue'
-$Host.UI.RawUI.WindowTitle = 'Scoop Manager 3.5'
+$Host.UI.RawUI.WindowTitle = 'Scoop Manager 3.6.1'
 
 # Individua Scoop e la sua directory principale
 $ScoopCommand = Get-Command scoop -ErrorAction SilentlyContinue
@@ -51,12 +51,12 @@ try {
 } catch { }
 
 # Stato globale e cache in memoria
-$script:LastStatus = @()
 $script:LastStatusTime = $null
+$script:LastStatusSuccess = $false
 $script:LastStatusCount = $null
 $script:UpdateApps = @()
+$script:StatusRows = @()
 $script:HeldApps = @()
-$script:HeldAppsAvailable = $false
 $script:CachedInstalledApps = $null
 $script:CachedHeldApps = $null
 
@@ -82,6 +82,12 @@ if ($script:SupportsBoxDrawing) {
 }
 
 function Get-UiWidth {
+    <#
+    .SYNOPSIS
+        Determina la larghezza utile della TUI in base alla finestra del terminale, applicando limiti minimi e massimi.
+    .DESCRIPTION
+        Legge Host.UI.RawUI e restituisce una larghezza sicura; non invoca comandi esterni.
+    #>
     param(
         [int]$MinWidth = 78,
         [int]$MaxWidth = 120
@@ -99,6 +105,12 @@ function Get-UiWidth {
 }
 
 function Get-CenterIndent {
+    <#
+    .SYNOPSIS
+        Calcola gli spazi necessari per centrare un riquadro nella finestra.
+    .DESCRIPTION
+        Usa Get-UiWidth quando non viene specificata una larghezza e legge le dimensioni di RawUI.
+    #>
     param([int]$ContentWidth = 0)
     if ($ContentWidth -le 0) { $ContentWidth = Get-UiWidth }
     try {
@@ -111,6 +123,12 @@ function Get-CenterIndent {
 }
 
 function Write-BoxTop {
+    <#
+    .SYNOPSIS
+        Disegna il bordo superiore di un riquadro, con titolo opzionale e bordo semplice o doppio.
+    .DESCRIPTION
+        Usa Get-UiWidth e Get-CenterIndent, quindi scrive i caratteri di cornice con i colori richiesti.
+    #>
     param([int]$Width = 0, [string]$Title = '', [ConsoleColor]$Color = 'DarkCyan', [bool]$Double = $false)
     if ($Width -le 0) { $Width = Get-UiWidth }
     $indent = Get-CenterIndent -ContentWidth $Width
@@ -131,6 +149,12 @@ function Write-BoxTop {
 }
 
 function Write-BoxBottom {
+    <#
+    .SYNOPSIS
+        Disegna il bordo inferiore di un riquadro.
+    .DESCRIPTION
+        Usa la larghezza e il tipo di bordo selezionati e scrive sulla console.
+    #>
     param([int]$Width = 0, [ConsoleColor]$Color = 'DarkCyan', [bool]$Double = $false)
     if ($Width -le 0) { $Width = Get-UiWidth }
     $indent = Get-CenterIndent -ContentWidth $Width
@@ -141,6 +165,12 @@ function Write-BoxBottom {
 }
 
 function Write-BoxDivider {
+    <#
+    .SYNOPSIS
+        Disegna una linea divisoria interna a un riquadro.
+    .DESCRIPTION
+        Usa Get-UiWidth se necessario e i caratteri definiti in $script:Box.
+    #>
     param([int]$Width = 0, [ConsoleColor]$Color = 'DarkGray', [bool]$Double = $false)
     if ($Width -le 0) { $Width = Get-UiWidth }
     $indent = Get-CenterIndent -ContentWidth $Width
@@ -151,6 +181,12 @@ function Write-BoxDivider {
 }
 
 function Write-BoxLine {
+    <#
+    .SYNOPSIS
+        Scrive una riga di testo all’interno di un riquadro, gestendo colori e larghezza.
+    .DESCRIPTION
+        Usa Get-UiWidth e Get-CenterIndent; tronca o completa il testo per mantenere l’allineamento.
+    #>
     param(
         [string]$Text = '',
         [int]$Width = 0,
@@ -166,16 +202,29 @@ function Write-BoxLine {
     if ($clean.Length -gt $inner) {
         $clean = $clean.Substring(0, [Math]::Max(0, $inner - 1)) + '…'
     }
-    $line = "{0}{1} {2} {1}" -f $indent, $v, $clean.PadRight($inner)
-    Write-Host $line -ForegroundColor $TextColor
+    Write-Host ("{0}{1}" -f $indent, $v) -ForegroundColor $BorderColor -NoNewline
+    Write-Host (" {0} " -f $clean.PadRight($inner)) -ForegroundColor $TextColor -NoNewline
+    Write-Host $v -ForegroundColor $BorderColor
 }
 
 function Invalidate-ScoopCache {
+    <#
+    .SYNOPSIS
+        Invalida le cache in memoria relative ad applicazioni installate e hold.
+    .DESCRIPTION
+        Azzera i riferimenti cache così le successive letture recuperano lo stato aggiornato da Scoop.
+    #>
     $script:CachedInstalledApps = $null
     $script:CachedHeldApps = $null
 }
 
 function Read-StyledInput {
+    <#
+    .SYNOPSIS
+        Acquisisce input da tastiera usando il prompt grafico personalizzato.
+    .DESCRIPTION
+        Gestisce caratteri, backspace, invio e rendering della riga; sostituisce Read-Host nei menu.
+    #>
     param(
         [Parameter(Mandatory = $true)][string]$Prompt,
         [string]$Prefix = ''
@@ -247,14 +296,26 @@ function Read-StyledInput {
 }
 
 function Pause-Menu {
+    <#
+    .SYNOPSIS
+        Attende la pressione di INVIO prima di tornare alla schermata precedente.
+    .DESCRIPTION
+        Richiama Read-StyledInput per mantenere uniforme lo stile dei prompt.
+    #>
     Write-Host ""
     [void](Read-StyledInput -Prompt 'Premi INVIO per tornare al menu')
 }
 
 function Show-Header {
+    <#
+    .SYNOPSIS
+        Pulisce lo schermo e disegna il logo e l’intestazione principale.
+    .DESCRIPTION
+        Richiama Get-UiWidth e le funzioni Write-Box* per comporre la testata.
+    #>
     $w = Get-UiWidth
     Clear-Host
-    Write-BoxTop -Width $w -Title 'SCOOP MANAGER 3.5' -Color DarkCyan -Double $true
+    Write-BoxTop -Width $w -Title 'SCOOP MANAGER 3.6.1' -Color DarkCyan -Double $true
     Write-BoxLine -Width $w -BorderColor DarkCyan -TextColor Cyan -Double $true -Text '    _____                        __  ___'
     Write-BoxLine -Width $w -BorderColor DarkCyan -TextColor Cyan -Double $true -Text '   / ___/_________  ____  ____  /  |/  /___  ____  ____  ____  ___  ____'
     Write-BoxLine -Width $w -BorderColor DarkCyan -TextColor Cyan -Double $true -Text '   \__ \/ ___/ __ \/ __ \/ __ \/ /|_/ / __ \/ __ \/ __ \/ __ \/ _ \/ __/'
@@ -266,6 +327,12 @@ function Show-Header {
 }
 
 function Show-SectionHeader {
+    <#
+    .SYNOPSIS
+        Mostra la testata standard di una sezione con titolo e descrizione.
+    .DESCRIPTION
+        Richiama Show-Header, Get-UiWidth e le funzioni di disegno dei riquadri.
+    #>
     param(
         [Parameter(Mandatory = $true)][string]$Title,
         [Parameter(Mandatory = $true)][string]$Description
@@ -279,6 +346,12 @@ function Show-SectionHeader {
 }
 
 function Write-OperationLog {
+    <#
+    .SYNOPSIS
+        Aggiunge una voce datata al file di log del programma.
+    .DESCRIPTION
+        Crea la cartella Logs se manca e scrive in Logs/ScoopManager.log; gli errori di logging non interrompono la TUI.
+    #>
     param([string]$Message)
     try {
         $logDirectory = Join-Path $PSScriptRoot 'Logs'
@@ -292,12 +365,18 @@ function Write-OperationLog {
 }
 
 function Invoke-ScoopCommand {
+    <#
+    .SYNOPSIS
+        Esegue un comando Scoop e restituisce output, codice di uscita ed esito.
+    .DESCRIPTION
+        Registra comando e risultato con Write-OperationLog, invoca scoop, conserva gli oggetti PowerShell e invalida le cache per le operazioni modificative.
+    #>
     param([Parameter(Mandatory = $true)][string[]]$Arguments)
 
     $commandText = 'scoop ' + ($Arguments -join ' ')
     Write-OperationLog "COMMAND | $commandText"
     $global:LASTEXITCODE = 0
-    $output = @(& scoop @Arguments 2>&1 | ForEach-Object { "$_" })
+    $output = @(& scoop @Arguments 2>&1)
     $pipelineOk = $?
     $exitCode = $LASTEXITCODE
     Write-OperationLog "RESULT  | ExitCode=$exitCode | $commandText"
@@ -316,6 +395,12 @@ function Invoke-ScoopCommand {
 }
 
 function Show-CommandPreview {
+    <#
+    .SYNOPSIS
+        Mostra il comando Scoop che sta per essere eseguito.
+    .DESCRIPTION
+        Usa Get-UiWidth e le funzioni Write-Box*; non esegue il comando.
+    #>
     param([string]$Command)
     $w = Get-UiWidth
     Write-Host ''
@@ -326,6 +411,12 @@ function Show-CommandPreview {
 }
 
 function Get-AppVersion {
+    <#
+    .SYNOPSIS
+        Individua la versione attiva di un’applicazione installata.
+    .DESCRIPTION
+        Esamina il collegamento current e, come ripiego, le directory di versione presenti nella cartella dell’app.
+    #>
     param([Parameter(Mandatory = $true)][string]$AppPath)
     try {
         $currentLink = Join-Path $AppPath 'current'
@@ -346,6 +437,12 @@ function Get-AppVersion {
 }
 
 function Get-AppLastUpdated {
+    <#
+    .SYNOPSIS
+        Stima la data dell’ultimo aggiornamento di un’applicazione.
+    .DESCRIPTION
+        Legge la data del collegamento current o della directory di versione più recente.
+    #>
     param([Parameter(Mandatory = $true)][string]$AppPath)
     try {
         $currentLink = Join-Path $AppPath 'current'
@@ -362,6 +459,12 @@ function Get-AppLastUpdated {
 }
 
 function Get-FolderSize {
+    <#
+    .SYNOPSIS
+        Calcola la dimensione complessiva dei file contenuti in una cartella.
+    .DESCRIPTION
+        Usa Get-ChildItem ricorsivo e Measure-Object; restituisce zero se il percorso non esiste o non è leggibile.
+    #>
     param([string]$Path)
     if (-not (Test-Path -LiteralPath $Path)) { return [int64]0 }
     try {
@@ -373,6 +476,12 @@ function Get-FolderSize {
 }
 
 function Format-Bytes {
+    <#
+    .SYNOPSIS
+        Converte una quantità di byte in un valore leggibile in B, KB, MB o GB.
+    .DESCRIPTION
+        Esegue una conversione numerica senza invocare comandi esterni.
+    #>
     param([int64]$Bytes)
     if ($Bytes -ge 1GB) { return ('{0:N2} GB' -f ($Bytes / 1GB)) }
     if ($Bytes -ge 1MB) { return ('{0:N2} MB' -f ($Bytes / 1MB)) }
@@ -381,6 +490,12 @@ function Format-Bytes {
 }
 
 function Get-AppOldVersions {
+    <#
+    .SYNOPSIS
+        Elenca le versioni installate non attive di una specifica applicazione.
+    .DESCRIPTION
+        Esamina le sottocartelle dell’app, esclude current e la versione attiva e calcola dimensione e data.
+    #>
     param(
         [Parameter(Mandatory = $true)][string]$AppDir,
         [string]$ActiveVersion = ''
@@ -404,6 +519,12 @@ function Get-AppOldVersions {
 }
 
 function Get-InstalledApps {
+    <#
+    .SYNOPSIS
+        Restituisce l’elenco delle applicazioni installate nell’area Scoop dell’utente.
+    .DESCRIPTION
+        Legge le directory presenti nella cartella apps e usa la cache in memoria quando disponibile.
+    #>
     param([switch]$ForceRefresh)
     if (-not $ForceRefresh -and $null -ne $script:CachedInstalledApps) {
         return $script:CachedInstalledApps
@@ -420,6 +541,12 @@ function Get-InstalledApps {
 }
 
 function Get-HeldApps {
+    <#
+    .SYNOPSIS
+        Restituisce i pacchetti per i quali è attivo il blocco degli aggiornamenti.
+    .DESCRIPTION
+        Legge il campo hold dai file install.json delle applicazioni installate e memorizza il risultato nella cache in memoria.
+    #>
     param([switch]$ForceRefresh)
     if (-not $ForceRefresh -and $null -ne $script:CachedHeldApps) {
         return $script:CachedHeldApps
@@ -441,11 +568,16 @@ function Get-HeldApps {
 
     $script:HeldApps = @($held)
     $script:CachedHeldApps = $script:HeldApps
-    $script:HeldAppsAvailable = $true
     return $script:HeldApps
 }
 
 function Get-BucketNames {
+    <#
+    .SYNOPSIS
+        Restituisce i nomi dei bucket configurati localmente.
+    .DESCRIPTION
+        Legge le sottocartelle della directory buckets sotto $script:ScoopRoot.
+    #>
     $bucketPath = Join-Path $script:ScoopRoot 'buckets'
     if (-not (Test-Path -LiteralPath $bucketPath)) { return @() }
     return @(Get-ChildItem -LiteralPath $bucketPath -Directory -ErrorAction SilentlyContinue |
@@ -453,6 +585,12 @@ function Get-BucketNames {
 }
 
 function Show-AppChoices {
+    <#
+    .SYNOPSIS
+        Mostra un elenco di nomi di applicazioni o bucket prima di una selezione.
+    .DESCRIPTION
+        Formatta l’array ricevuto come elenco separato da virgole e gestisce il caso vuoto.
+    #>
     param(
         [Parameter(Mandatory = $true)][string]$Label,
         [string[]]$Apps
@@ -468,30 +606,207 @@ function Show-AppChoices {
 }
 
 function Get-Status {
+    <#
+    .SYNOPSIS
+        Esegue il controllo degli aggiornamenti e normalizza i risultati.
+    .DESCRIPTION
+        Invoca `scoop status` tramite Invoke-ScoopCommand mantenendo gli oggetti
+        PowerShell originali. Estrae i campi dei pacchetti, prepara righe
+        omogenee per la tabella e aggiorna la cache usata da dashboard e menu.
+        In caso di errore invalida il conteggio, così un controllo fallito non
+        viene presentato come assenza di aggiornamenti.
+    .OUTPUTS
+        Restituisce gli oggetti originali prodotti da `scoop status`.
+    .NOTES
+        Richiama Invoke-ScoopCommand e aggiorna $script:StatusRows,
+        $script:UpdateApps e le variabili LastStatus*.
+    #>
     $result = Invoke-ScoopCommand -Arguments @('status')
     $output = @($result.Output)
-    $script:LastStatus = $output
     $script:LastStatusTime = Get-Date
+    $script:LastStatusSuccess = $result.Success
+    $script:StatusRows = @()
 
-    $updateApps = @(
-        foreach ($line in $output) {
+    if (-not $result.Success) {
+        $script:UpdateApps = @()
+        $script:LastStatusCount = $null
+        return $output
+    }
+
+    $rows = foreach ($item in $output) {
+        if ($null -eq $item -or $item -is [string]) { continue }
+
+        # Scoop restituisce normalmente hashtable/oggetti con queste proprietà.
+        if ($item -is [System.Collections.IDictionary]) {
+            $name = $item['Name']
+            $installed = if ($item['InstalledVersion']) { $item['InstalledVersion'] } else { $item['Installed Version'] }
+            $latest = if ($item['LatestVersion']) { $item['LatestVersion'] } else { $item['Latest Version'] }
+            $missing = if ($item['MissingDependencies']) { $item['MissingDependencies'] } else { $item['Missing Dependencies'] }
+            $info = $item['Info']
+        } else {
+            $props = $item.PSObject.Properties
+            if (-not $props['Name']) { continue }
+            $name = $props['Name'].Value
+            $installed = if ($props['InstalledVersion']) { $props['InstalledVersion'].Value } elseif ($props['Installed Version']) { $props['Installed Version'].Value } else { $null }
+            $latest = if ($props['LatestVersion']) { $props['LatestVersion'].Value } elseif ($props['Latest Version']) { $props['Latest Version'].Value } else { $null }
+            $missing = if ($props['MissingDependencies']) { $props['MissingDependencies'].Value } elseif ($props['Missing Dependencies']) { $props['Missing Dependencies'].Value } else { $null }
+            $info = if ($props['Info']) { $props['Info'].Value } else { $null }
+        }
+
+        if ([string]::IsNullOrWhiteSpace([string]$name)) { continue }
+        $notes = @()
+        if ($missing) {
+            $missingText = if ($missing -is [array]) { $missing -join ', ' } else { [string]$missing }
+            if ($missingText -notin @('', '-', '[]')) { $notes += "Dipendenze mancanti: $missingText" }
+        }
+        if ($info) {
+            $infoText = ([string]$info).Trim()
+            if ($infoText -and $infoText -notin @('-', 'None')) { $notes += $infoText }
+        }
+        [PSCustomObject]@{
+            Name             = [string]$name
+            InstalledVersion = [string]$installed
+            LatestVersion    = [string]$latest
+            Status           = if ($notes.Count -gt 0) { $notes -join '; ' } else { 'Aggiornamento disponibile' }
+        }
+    }
+
+    $script:StatusRows = @($rows | Sort-Object Name -Unique)
+
+    # Compatibilità di ripiego per eventuali versioni di Scoop che restituiscono
+    # una tabella testuale invece di oggetti strutturati.
+    if ($script:StatusRows.Count -eq 0) {
+        $textRows = foreach ($line in $output) {
+            if ($line -isnot [string]) { continue }
             $trimmed = $line.Trim()
-            if ([string]::IsNullOrWhiteSpace($trimmed)) { continue }
-            if ($trimmed -match '^(Name\b|[-\s]+$|Scoop\b|No updates|Everything is up to date)') { continue }
+            if (-not $trimmed -or $trimmed -match '^(Name\b|[-\s]+$|Scoop\b|WARN\b|WARNING\b|ERROR\b|No updates|Everything is up to date)') { continue }
             $columns = @($trimmed -split '\s+')
-            if ($columns.Count -ge 3 -and
-                $columns[0] -match '^[A-Za-z0-9][A-Za-z0-9._+-]*$' -and
-                $columns[1] -notmatch '^-+$' -and $columns[2] -notmatch '^-+$') {
-                $columns[0]
+            if ($columns.Count -ge 3 -and $columns[0] -match '^[A-Za-z0-9][A-Za-z0-9._+-]*$') {
+                [PSCustomObject]@{
+                    Name = $columns[0]
+                    InstalledVersion = $columns[1]
+                    LatestVersion = $columns[2]
+                    Status = 'Aggiornamento disponibile'
+                }
             }
         }
-    ) | Select-Object -Unique
-    $script:UpdateApps = @($updateApps)
-    $script:LastStatusCount = $script:UpdateApps.Count
+        $script:StatusRows = @($textRows | Sort-Object Name -Unique)
+    }
+
+    $script:UpdateApps = @($script:StatusRows | ForEach-Object { $_.Name } | Select-Object -Unique)
+    $script:LastStatusCount = $script:StatusRows.Count
     return $output
 }
 
+function Show-StatusTable {
+    <#
+    .SYNOPSIS
+        Visualizza gli aggiornamenti disponibili in una tabella TUI coerente con gli altri elenchi di Scoop Manager.
+    .DESCRIPTION
+        Disegna un riquadro centrato con titolo, intestazioni e colonne per applicazione,
+        versione installata, versione disponibile e note. Le colonne vengono adattate
+        alla larghezza del terminale; le note lunghe vanno a capo senza generare output
+        grezzo di PowerShell. Se non ci sono aggiornamenti, mostra il messaggio all'interno
+        dello stesso riquadro.
+    .PARAMETER Rows
+        Elenco di righe normalizzate da Get-Status.
+    .NOTES
+        Richiama Get-UiWidth, Get-CenterIndent, Write-BoxTop, Write-BoxDivider,
+        Write-BoxBottom e usa $script:Box per disegnare i bordi.
+    #>
+    param([object[]]$Rows = @($script:StatusRows))
+
+    $w = Get-UiWidth -MinWidth 60 -MaxWidth 120
+    $innerWidth = [Math]::Max(40, $w - 2)
+    $indent = Get-CenterIndent -ContentWidth $w
+    $border = $script:Box.V
+
+    Write-Host ''
+    Write-BoxTop -Width $w -Title 'AGGIORNAMENTI DISPONIBILI' -Color Cyan
+
+    if (-not $Rows -or $Rows.Count -eq 0) {
+        Write-BoxLine -Text '  Nessun aggiornamento disponibile.' -Width $w -TextColor Green
+        Write-BoxBottom -Width $w -Color Cyan
+        return
+    }
+
+    # Tre spazi separano le quattro colonne; la colonna Note usa lo spazio residuo.
+    $available = $innerWidth - 4
+    $nameW = [Math]::Max(14, [int][Math]::Floor($available * 0.25))
+    $installedW = [Math]::Max(10, [int][Math]::Floor($available * 0.17))
+    $latestW = [Math]::Max(10, [int][Math]::Floor($available * 0.17))
+    $notesW = [Math]::Max(10, $available - $nameW - $installedW - $latestW)
+
+    # Corregge eventuali arrotondamenti e mantiene la somma delle colonne entro il box.
+    $columnTotal = $nameW + $installedW + $latestW + $notesW
+    if ($columnTotal -gt $available) { $notesW = [Math]::Max(8, $notesW - ($columnTotal - $available)) }
+
+    $truncate = {
+        param([string]$Value, [int]$MaxLength)
+        $value = if ($null -eq $Value -or [string]::IsNullOrWhiteSpace($Value)) { '-' } else { ([string]$Value -replace '[\r\n\t]+', ' ').Trim() }
+        if ($value.Length -gt $MaxLength) {
+            if ($MaxLength -le 1) { return $value.Substring(0, $MaxLength) }
+            return $value.Substring(0, $MaxLength - 1) + '…'
+        }
+        return $value
+    }
+
+    $writeTableLine = {
+        param([string]$Name, [string]$Installed, [string]$Latest, [string]$Notes, [ConsoleColor]$Color = 'Gray')
+        $content = (' {0} {1} {2} {3}' -f
+            (& $truncate $Name $nameW).PadRight($nameW),
+            (& $truncate $Installed $installedW).PadRight($installedW),
+            (& $truncate $Latest $latestW).PadRight($latestW),
+            (& $truncate $Notes $notesW).PadRight($notesW))
+        $content = $content.PadRight($innerWidth)
+        Write-Host ("{0}{1}" -f $indent, $border) -ForegroundColor DarkGray -NoNewline
+        Write-Host $content -ForegroundColor $Color -NoNewline
+        Write-Host $border -ForegroundColor DarkGray
+    }
+
+    # Intestazione delle colonne, impaginata con le stesse larghezze dei dati.
+    & $writeTableLine 'APPLICAZIONE' 'INSTALLATA' 'DISPONIBILE' 'NOTE' 'Cyan'
+    Write-BoxDivider -Width $w -Color DarkCyan
+
+    foreach ($row in $Rows) {
+        $name = [string]$row.Name
+        $installed = [string]$row.InstalledVersion
+        $latest = [string]$row.LatestVersion
+        $notes = [string]$row.Status
+        if ([string]::IsNullOrWhiteSpace($notes) -or $notes -eq 'Aggiornamento disponibile') { $notes = '-' }
+
+        # Le note vengono mandate a capo; nome e versioni restano allineati sulla prima riga.
+        $noteLines = @()
+        $remaining = $notes.Trim()
+        while ($remaining.Length -gt $notesW) {
+            $breakAt = $remaining.LastIndexOf(' ', [Math]::Min($notesW, $remaining.Length - 1))
+            if ($breakAt -lt 1) { $breakAt = $notesW }
+            $noteLines += $remaining.Substring(0, $breakAt).Trim()
+            $remaining = $remaining.Substring($breakAt).Trim()
+        }
+        $noteLines += $(if ($remaining) { $remaining } else { '-' })
+
+        for ($lineIndex = 0; $lineIndex -lt $noteLines.Count; $lineIndex++) {
+            if ($lineIndex -eq 0) {
+                & $writeTableLine $name $installed $latest $noteLines[$lineIndex] 'Gray'
+            } else {
+                & $writeTableLine '' '' '' $noteLines[$lineIndex] 'DarkGray'
+            }
+        }
+    }
+
+    Write-BoxDivider -Width $w -Color DarkCyan
+    Write-BoxLine -Text ("Totale: {0} applicazioni aggiornabili" -f $Rows.Count) -Width $w -TextColor Yellow
+    Write-BoxBottom -Width $w -Color Cyan
+}
+
 function Invoke-Scoop {
+    <#
+    .SYNOPSIS
+        Esegue un comando Scoop mostrando anteprima, output ed esito all’utente.
+    .DESCRIPTION
+        Richiama Show-CommandPreview, Invoke-ScoopCommand e Pause-Menu.
+    #>
     param(
         [Parameter(Mandatory = $true)][string[]]$Arguments,
         [string]$Description = 'Operazione Scoop'
@@ -519,12 +834,24 @@ function Invoke-Scoop {
 }
 
 function Confirm-Action {
+    <#
+    .SYNOPSIS
+        Richiede una conferma S/N e restituisce un valore booleano.
+    .DESCRIPTION
+        Usa Read-StyledInput e accetta le varianti italiane affermative.
+    #>
     param([string]$Message)
     $answer = (Read-StyledInput -Prompt "$Message [S/N]").Trim()
     return ($answer -match '^(s|si|sì)$')
 }
 
 function Read-AppName {
+    <#
+    .SYNOPSIS
+        Acquisisce e convalida il nome di un pacchetto Scoop.
+    .DESCRIPTION
+        Usa Read-StyledInput e verifica il formato del nome, includendo bucket e versione opzionali.
+    #>
     param([string]$Prompt = 'Nome applicazione (es. extras/vscode)')
     $name = (Read-StyledInput -Prompt $Prompt).Trim()
 
@@ -536,6 +863,12 @@ function Read-AppName {
 }
 
 function Show-Dashboard {
+    <#
+    .SYNOPSIS
+        Disegna la dashboard con lo stato del sistema e il menu principale.
+    .DESCRIPTION
+        Raccoglie dati tramite Get-InstalledApps, Get-HeldApps, Get-BucketNames e mostra le opzioni che richiamano Main.
+    #>
     Show-Header
     $w = Get-UiWidth
 
@@ -599,6 +932,12 @@ function Show-Dashboard {
 }
 
 function Show-Installed {
+    <#
+    .SYNOPSIS
+        Mostra le applicazioni installate con versione, data, stato e possibilità di filtro/ordinamento.
+    .DESCRIPTION
+        Usa Get-InstalledApps, Get-AppVersion, Get-AppLastUpdated, Get-HeldApps e le funzioni di disegno.
+    #>
     Show-SectionHeader -Title 'Applicazioni installate' -Description 'Consulta, filtra e ordina i pacchetti installati localmente.'
     $apps = @(Get-InstalledApps | ForEach-Object {
         [PSCustomObject]@{
@@ -679,7 +1018,7 @@ function Show-Installed {
         } elseif ($script:UpdateApps -contains $app.Name) {
             $appStatus = '[UPD]'
             $appColor = 'Yellow'
-        } elseif ($null -ne $script:LastStatusCount) {
+        } elseif ($script:LastStatusSuccess) {
             $appStatus = '[OK]'
             $appColor = 'Green'
         } else {
@@ -715,6 +1054,12 @@ function Show-Installed {
 }
 
 function Search-App {
+    <#
+    .SYNOPSIS
+        Cerca un pacchetto nei bucket configurati.
+    .DESCRIPTION
+        Usa Get-BucketNames e Read-StyledInput, quindi esegue scoop search tramite Invoke-Scoop.
+    #>
     Show-SectionHeader -Title 'Ricerca applicazioni' -Description 'Cerca un pacchetto nei bucket configurati di Scoop.'
     $buckets = @(Get-BucketNames)
     if ($buckets.Count -gt 0) {
@@ -729,6 +1074,12 @@ function Search-App {
 }
 
 function Install-App {
+    <#
+    .SYNOPSIS
+        Installa un pacchetto scelto dall’utente dopo conferma.
+    .DESCRIPTION
+        Usa Read-AppName, Confirm-Action e Invoke-Scoop con il sottocomando install.
+    #>
     Show-SectionHeader -Title 'Installa applicazione' -Description 'Installa un pacchetto disponibile in uno dei bucket configurati.'
     $app = Read-AppName
     if (-not $app) { return }
@@ -738,6 +1089,12 @@ function Install-App {
 }
 
 function Uninstall-App {
+    <#
+    .SYNOPSIS
+        Disinstalla un’applicazione installata eliminando anche i dati gestiti da Scoop tramite purge.
+    .DESCRIPTION
+        Usa Get-InstalledApps, Show-AppChoices, Read-AppName e Confirm-Action; invoca scoop uninstall --purge.
+    #>
     Show-SectionHeader -Title 'Disinstalla applicazione' -Description 'Seleziona un pacchetto installato da rimuovere completamente con PURGE.'
     $installedApps = @(Get-InstalledApps | ForEach-Object { $_.Name } | Sort-Object)
     if ($installedApps.Count -eq 0) {
@@ -759,30 +1116,64 @@ function Uninstall-App {
 }
 
 function Check-Updates {
+    <#
+    .SYNOPSIS
+        Controlla e mostra gli aggiornamenti disponibili per le applicazioni.
+    .DESCRIPTION
+        Esegue `scoop status`, poi presenta i risultati normalizzati in una
+        tabella. Gli errori del comando vengono mostrati separatamente e non
+        sono confusi con un controllo senza aggiornamenti.
+    .NOTES
+        Richiama Show-Header, Get-Status, Show-StatusTable e Pause-Menu.
+    #>
     Show-SectionHeader -Title 'Controllo aggiornamenti' -Description 'Verifica quali applicazioni installate dispongono di una versione più recente.'
-    Show-CommandPreview -Command 'scoop status'
     $output = Get-Status
-    $output | ForEach-Object { Write-Host $_ }
-    Write-Host ""
-    Write-Host ("Righe di aggiornamento individuate: {0}" -f $script:LastStatusCount) -ForegroundColor $(if ($script:LastStatusCount -gt 0) { 'Yellow' } else { 'Green' })
+
+    if (-not $script:LastStatusSuccess) {
+        Write-Host 'Impossibile completare il controllo aggiornamenti.' -ForegroundColor Red
+        foreach ($item in ($output | Where-Object { $_ -is [string] })) { Write-Host $item -ForegroundColor Yellow }
+        Write-Host 'Controlla il log e l''output di Scoop per maggiori dettagli.' -ForegroundColor DarkGray
+    } else {
+        # Mantiene visibili gli avvisi informativi emessi da Scoop, senza stampare
+        # la rappresentazione grezza degli oggetti che compongono la tabella.
+        foreach ($message in ($output | Where-Object { $_ -is [string] })) {
+            $text = $message.Trim()
+            if ($text -match '^(WARN|WARNING|ERROR)') {
+                Write-Host $text -ForegroundColor Yellow
+            } elseif ($text -match '^Scoop is up to date') {
+                Write-Host $text -ForegroundColor Green
+            }
+        }
+        Show-StatusTable -Rows $script:StatusRows
+    }
     Pause-Menu
 }
 
-function Update-CoreScoop {
-    Show-SectionHeader -Title 'Aggiorna Scoop' -Description 'Aggiorna il gestore Scoop.'
-    if (Confirm-Action "Aggiornare Scoop?") {
-        Invoke-Scoop -Arguments @('update', 'scoop') -Description 'Aggiornamento Scoop'
-    }
-}
-
-function Update-Buckets {
-    Show-SectionHeader -Title 'Aggiorna i Bucket' -Description 'Sincronizza i manifest di tutti i bucket configurati.'
-    if (Confirm-Action "Aggiornare tutti i bucket?") {
-        Invoke-Scoop -Arguments @('update') -Description 'Aggiornamento bucket'
+function Update-ScoopAndBuckets {
+    <#
+    .SYNOPSIS
+        Aggiorna il core di Scoop e sincronizza i bucket configurati.
+    .DESCRIPTION
+        Esegue il comando ufficiale `scoop update` senza argomenti. Scoop
+        aggiorna il proprio codice e sincronizza i repository dei bucket;
+        non installa gli aggiornamenti delle applicazioni.
+    .NOTES
+        Richiama Confirm-Action e Invoke-Scoop. L'aggiornamento separato dei
+        soli bucket non è esposto da un comando CLI pubblico e supportato.
+    #>
+    Show-SectionHeader -Title 'Aggiorna Scoop e Bucket' -Description 'Aggiorna il core di Scoop e sincronizza tutti i bucket configurati, senza aggiornare le applicazioni.'
+    if (Confirm-Action "Aggiornare Scoop e sincronizzare tutti i bucket?") {
+        Invoke-Scoop -Arguments @('update') -Description 'Aggiornamento Scoop e sincronizzazione bucket'
     }
 }
 
 function Update-All {
+    <#
+    .SYNOPSIS
+        Aggiorna tutte le applicazioni installate.
+    .DESCRIPTION
+        Richiede conferma e invoca scoop update --all tramite Invoke-Scoop.
+    #>
     Show-SectionHeader -Title 'Aggiorna tutte le applicazioni' -Description 'Installa gli aggiornamenti disponibili per tutti i pacchetti gestiti da Scoop.'
     if (Confirm-Action "Aggiornare TUTTE le applicazioni installate?") {
         Invoke-Scoop -Arguments @('update', '--all') -Description 'Aggiornamento di tutte le applicazioni'
@@ -790,6 +1181,12 @@ function Update-All {
 }
 
 function Update-Selected {
+    <#
+    .SYNOPSIS
+        Consente di aggiornare una o più applicazioni selezionate, normalmente o con --force.
+    .DESCRIPTION
+        Usa Get-InstalledApps, Get-Status, Show-AppChoices e Confirm-Action; invoca scoop update per ciascun pacchetto.
+    #>
     Show-SectionHeader -Title 'Aggiornamento selettivo' -Description 'Scegli se aggiornare normalmente oppure forzare l aggiornamento con --force.'
     Write-Host '  1  Aggiornamento normale'
     Write-Host '  2  Aggiornamento forzato (--force)'
@@ -844,20 +1241,24 @@ function Update-Selected {
 }
 
 function Update-Menu {
+    <#
+    .SYNOPSIS
+        Mostra il sottomenu dedicato agli aggiornamenti di Scoop e delle applicazioni.
+    .DESCRIPTION
+        Instrada le scelte verso Update-ScoopAndBuckets, Update-All e Update-Selected.
+    #>
     do {
-        Show-SectionHeader -Title 'Aggiorna Scoop, Bucket e Applicazioni' -Description 'Menu unificato per aggiornare Scoop, i bucket, tutte le app o singole applicazioni.'
-        Write-Host '  1  Aggiorna Scoop'
-        Write-Host '  2  Aggiorna i Bucket'
-        Write-Host '  3  Aggiorna tutte le Applicazioni'
-        Write-Host '  4  Aggiorna una o più Applicazioni scelte'
+        Show-SectionHeader -Title 'Aggiornamenti' -Description 'Aggiorna Scoop e i bucket insieme, oppure aggiorna tutte le applicazioni o solo quelle selezionate.'
+        Write-Host '  1  Aggiorna Scoop e sincronizza i Bucket'
+        Write-Host '  2  Aggiorna tutte le Applicazioni'
+        Write-Host '  3  Aggiorna una o più Applicazioni scelte'
         Write-Host '  0  Indietro'
         $choice = (Read-StyledInput -Prompt 'Seleziona' -Prefix "`n").Trim()
 
         switch ($choice) {
-            '1' { Update-CoreScoop }
-            '2' { Update-Buckets }
-            '3' { Update-All }
-            '4' { Update-Selected }
+            '1' { Update-ScoopAndBuckets }
+            '2' { Update-All }
+            '3' { Update-Selected }
             '0' { }
             default { Write-Host 'Scelta non valida.' -ForegroundColor Yellow; Start-Sleep -Seconds 1 }
         }
@@ -865,6 +1266,12 @@ function Update-Menu {
 }
 
 function Show-BucketList {
+    <#
+    .SYNOPSIS
+        Mostra i bucket configurati e le informazioni disponibili sulle rispettive sorgenti.
+    .DESCRIPTION
+        Invoca scoop bucket list e formatta i campi restituiti in un riquadro.
+    #>
     $w = Get-UiWidth
     Show-CommandPreview -Command 'scoop bucket list'
     $buckets = @(& scoop bucket list 2>&1)
@@ -884,6 +1291,12 @@ function Show-BucketList {
 }
 
 function Bucket-Menu {
+    <#
+    .SYNOPSIS
+        Gestisce l’elenco dei bucket: visualizzazione, aggiunta e rimozione.
+    .DESCRIPTION
+        Richiama Show-BucketList, Get-BucketNames, Confirm-Action e Invoke-Scoop con scoop bucket add/rm.
+    #>
     do {
         Show-SectionHeader -Title 'Gestione bucket' -Description 'Visualizza, aggiungi o rimuovi le sorgenti da cui Scoop recupera i pacchetti.'
         Write-Host "  1  Elenca bucket"
@@ -914,6 +1327,12 @@ function Bucket-Menu {
 }
 
 function Hold-Menu {
+    <#
+    .SYNOPSIS
+        Gestisce il blocco e lo sblocco degli aggiornamenti per singole applicazioni o gruppi.
+    .DESCRIPTION
+        Usa Get-HeldApps, Get-InstalledApps, Show-AppChoices e Invoke-Scoop con i sottocomandi hold/unhold.
+    #>
     do {
         $w = Get-UiWidth
         Show-SectionHeader -Title 'Gestione hold' -Description 'Escludi temporaneamente applicazioni dagli aggiornamenti automatici oppure riabilitale.'
@@ -980,6 +1399,12 @@ function Hold-Menu {
 }
 
 function Cleanup-CacheMenu {
+    <#
+    .SYNOPSIS
+        Gestisce la pulizia della cache di download e delle versioni obsolete.
+    .DESCRIPTION
+        Calcola gli elementi disponibili e invoca i comandi Scoop di pulizia dopo conferma.
+    #>
     do {
         $w = Get-UiWidth
         Show-SectionHeader -Title 'Pulizia e gestione cache' -Description 'Consulta o svuota la cache download e rimuovi le vecchie versioni installate.'
@@ -1018,6 +1443,12 @@ function Cleanup-CacheMenu {
 }
 
 function Export-Configuration {
+    <#
+    .SYNOPSIS
+        Esporta la configurazione Scoop in un file JSON.
+    .DESCRIPTION
+        Invoca scoop export tramite Invoke-ScoopCommand e salva l’output nel percorso scelto.
+    #>
     Show-SectionHeader -Title 'Esporta configurazione' -Description 'Crea un file JSON con le applicazioni e i bucket esportabili di Scoop.'
     $defaultName = "scoop-export-{0}.json" -f (Get-Date -Format 'yyyyMMdd-HHmmss')
     $path = (Read-StyledInput -Prompt "Percorso file JSON (INVIO per $defaultName)").Trim()
@@ -1036,6 +1467,12 @@ function Export-Configuration {
 }
 
 function Create-DesktopShortcut {
+    <#
+    .SYNOPSIS
+        Crea un collegamento sul desktop per avviare Scoop Manager.
+    .DESCRIPTION
+        Individua PowerShell e il percorso dello script, quindi usa WScript.Shell per creare il collegamento.
+    #>
     Show-SectionHeader -Title 'Collegamento desktop' -Description 'Crea sul desktop un collegamento per avviare direttamente Scoop Manager.'
     if ([string]::IsNullOrWhiteSpace($PSCommandPath) -or -not (Test-Path -LiteralPath $PSCommandPath)) {
         Write-Host "Avvia lo script da file .ps1 per creare il collegamento." -ForegroundColor Red; Pause-Menu; return
@@ -1049,7 +1486,7 @@ function Create-DesktopShortcut {
         $shortcut.TargetPath = $powershellExe
         $shortcut.Arguments = '-NoLogo -NoProfile -ExecutionPolicy Bypass -File "' + $PSCommandPath + '"'
         $shortcut.WorkingDirectory = Split-Path -Parent $PSCommandPath
-        $shortcut.Description = 'Avvia Scoop Manager 3.5'
+        $shortcut.Description = 'Avvia Scoop Manager 3.6.1'
         $shortcut.IconLocation = "$powershellExe,0"
         $shortcut.Save()
         Write-Host "Collegamento creato: $shortcutPath" -ForegroundColor Green
@@ -1060,6 +1497,12 @@ function Create-DesktopShortcut {
 }
 
 function Resolve-AppShimPath {
+    <#
+    .SYNOPSIS
+        Individua il percorso dello shim o dell’eseguibile associato a un’applicazione.
+    .DESCRIPTION
+        Esamina i metadati e i percorsi dell’app installata per risolvere il comando avviabile.
+    #>
     param([string]$AppName)
     $shimsDir = Join-Path $script:ScoopRoot 'shims'
     foreach ($ext in @('.exe', '.cmd', '.bat', '.ps1', '.shim')) {
@@ -1074,6 +1517,12 @@ function Resolve-AppShimPath {
 }
 
 function Remove-SelectedOldVersions {
+    <#
+    .SYNOPSIS
+        Rimuove le versioni precedenti selezionate di un’applicazione.
+    .DESCRIPTION
+        Mostra le versioni individuate da Get-AppOldVersions, richiede conferma e rimuove le directory selezionate.
+    #>
     param(
         [Parameter(Mandatory = $true)][string]$AppName,
         [Parameter(Mandatory = $true)][object[]]$OldVersions
@@ -1136,6 +1585,12 @@ function Remove-SelectedOldVersions {
 }
 
 function Show-AppDetails {
+    <#
+    .SYNOPSIS
+        Mostra i dettagli di un’applicazione e offre azioni di manutenzione dedicate.
+    .DESCRIPTION
+        Usa scoop info/which e le funzioni di versione, dimensione e pulizia; le azioni invocano update, cache rm, cleanup/reset e home.
+    #>
     Show-SectionHeader -Title 'Dettaglio applicazione' -Description 'Scheda tecnica del pacchetto: manifest, shim, persist, vecchie versioni e azioni.'
     $installedApps = @(Get-InstalledApps | ForEach-Object { $_.Name } | Sort-Object)
     if ($installedApps.Count -eq 0) { Write-Host 'Nessuna app installata.' -ForegroundColor Yellow; Pause-Menu; return }
@@ -1252,6 +1707,12 @@ function Show-AppDetails {
 }
 
 function Show-OperationHistory {
+    <#
+    .SYNOPSIS
+        Visualizza e gestisce il file di cronologia delle operazioni.
+    .DESCRIPTION
+        Legge Logs/ScoopManager.log e permette rotazione o svuotamento del file.
+    #>
     do {
         Show-SectionHeader -Title 'Cronologia operazioni' -Description 'Consulta o mantieni in ordine il file di log delle operazioni Scoop.'
         $logPath = Join-Path $PSScriptRoot 'Logs\ScoopManager.log'
@@ -1292,6 +1753,12 @@ function Show-OperationHistory {
 }
 
 function Backup-RestoreMenu {
+    <#
+    .SYNOPSIS
+        Crea un backup JSON della configurazione Scoop o ripristina un backup esistente.
+    .DESCRIPTION
+        Usa scoop export/import, Get-BucketNames, Get-InstalledApps e ConvertFrom-Json per l’anteprima.
+    #>
     do {
         $w = Get-UiWidth
         Show-SectionHeader -Title 'Backup e ripristino' -Description 'Esporta app e bucket in JSON oppure ripristina con anteprima delle differenze.'
@@ -1341,6 +1808,12 @@ function Backup-RestoreMenu {
 }
 
 function Show-DiskAnalysis {
+    <#
+    .SYNOPSIS
+        Stima lo spazio occupato dalla cache e dalle versioni precedenti delle applicazioni.
+    .DESCRIPTION
+        Usa Get-InstalledApps, Get-AppVersion, Get-AppOldVersions, Get-FolderSize e Format-Bytes.
+    #>
     $w = Get-UiWidth
     Show-SectionHeader -Title 'Analisi spazio occupato' -Description 'Stima lo spazio occupato da cache e vecchie versioni delle applicazioni.'
     $cachePath = Join-Path $script:ScoopRoot 'cache'
@@ -1365,11 +1838,23 @@ function Show-DiskAnalysis {
 }
 
 function Run-Checkup {
+    <#
+    .SYNOPSIS
+        Esegue il controllo diagnostico integrato di Scoop.
+    .DESCRIPTION
+        Mostra la descrizione della sezione e invoca scoop checkup tramite Invoke-Scoop.
+    #>
     Show-SectionHeader -Title 'Controllo integrità Scoop' -Description 'Esegue i controlli diagnostici integrati per individuare possibili problemi di configurazione.'
     Invoke-Scoop -Arguments @('checkup') -Description 'Controllo integrità Scoop'
 }
 
 function Main {
+    <#
+    .SYNOPSIS
+        Gestisce il ciclo principale della TUI e instrada le scelte dell’utente.
+    .DESCRIPTION
+        Richiama Show-Dashboard a ogni iterazione e inoltra ogni voce alla funzione di sezione corrispondente.
+    #>
     do {
         Show-Dashboard
         $choice = (Read-StyledInput -Prompt "Seleziona un'operazione" -Prefix '  ').Trim()
